@@ -3,17 +3,57 @@ Sentence Generator - Core AI logic for generating sentences using Gemini API.
 
 Queries Anki's collection for known/new words and builds prompts for
 natural sentence generation with configurable known-word ratios.
+
+Optimizations:
+- Fast word retrieval via note-level deduplication
+- In-memory word list cache with TTL
+- Smart sampling by tags/topic for coherent sentences
+- Priority weighting for new words (lapses, ease, recency)
 """
 
 import json
 import random
+import re
 import subprocess
 import sys
+import time
+from collections import defaultdict
 from typing import Optional
 
 from aqt import mw
 from aqt.utils import showWarning
 
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Word List Cache
+# ═══════════════════════════════════════════════════════════════════════════
+
+_word_cache: dict[str, dict] = {}
+_CACHE_TTL_SECONDS = 300  # 5 minutes
+
+
+def _cache_key(deck_name: str, min_interval: int) -> str:
+    return f"{deck_name}|{min_interval}"
+
+
+def invalidate_cache():
+    """Clear the entire word cache (e.g., after deck modifications)."""
+    _word_cache.clear()
+
+
+def _get_cached(key: str) -> Optional[dict]:
+    """Return cached entry if still valid, else None."""
+    entry = _word_cache.get(key)
+    if entry and (time.time() - entry["timestamp"]) < _CACHE_TTL_SECONDS:
+        return entry
+    elif entry:
+        del _word_cache[key]
+    return None
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Dependency Management
+# ═══════════════════════════════════════════════════════════════════════════
 
 def _ensure_google_genai():
     """Install google-generativeai if not already available."""
@@ -27,69 +67,273 @@ def _ensure_google_genai():
         )
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+# HTML Stripping Utility
+# ═══════════════════════════════════════════════════════════════════════════
+
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_SOUND_RE = re.compile(r"\[sound:[^\]]+\]")
+_IMG_RE = re.compile(r"<img[^>]*>")
+
+
+def _strip_html(text: str) -> str:
+    """Remove HTML tags, sound refs, and image refs from field text."""
+    text = _IMG_RE.sub("", text)
+    text = _SOUND_RE.sub("", text)
+    text = _HTML_TAG_RE.sub("", text)
+    return text.strip()
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Word Retrieval (Optimized)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _fetch_word_data(deck_name: str, min_interval: int) -> dict:
+    """
+    Fetch all word data from a deck in a single pass.
+
+    Returns a dict with:
+      - "known_words": list of {"word": str, "tags": list[str]}
+      - "new_words":   list of {"word": str, "tags": list[str],
+                                 "priority": float}  (higher = needs more work)
+      - "timestamp": float
+
+    Optimization: collects card IDs, deduplicates by note ID, and fetches
+    each note only once instead of per-card.
+    """
+    col = mw.col
+    if col is None:
+        return {"known_words": [], "new_words": [], "timestamp": time.time()}
+
+    # ── 1. Gather all card IDs in one pass ──────────────────────────────
+    known_card_ids = col.find_cards(
+        f'"deck:{deck_name}" prop:ivl>={min_interval}'
+    )
+    new_card_ids = list(col.find_cards(f'"deck:{deck_name}" is:new'))
+    young_card_ids = list(col.find_cards(
+        f'"deck:{deck_name}" prop:ivl<{min_interval} -is:new'
+    ))
+    weak_card_ids = new_card_ids + young_card_ids
+
+    # ── 2. Build note_id → card metadata maps (deduplicate by note) ─────
+    known_note_ids: set[int] = set()
+    for cid in known_card_ids:
+        card = col.get_card(cid)
+        known_note_ids.add(card.nid)
+
+    # For new/weak cards, collect priority signals per note
+    weak_note_data: dict[int, dict] = {}  # nid → {lapses, ease, last_review}
+    for cid in weak_card_ids:
+        card = col.get_card(cid)
+        nid = card.nid
+        if nid in known_note_ids:
+            continue  # skip if note already "known" via another card
+        if nid not in weak_note_data:
+            weak_note_data[nid] = {
+                "lapses": card.lapses,
+                "ease": card.factor / 1000.0 if card.factor else 2.5,
+                "ivl": card.ivl,
+                "queue": card.queue,
+            }
+        else:
+            # Take the worst stats across cards of the same note
+            existing = weak_note_data[nid]
+            existing["lapses"] = max(existing["lapses"], card.lapses)
+            existing["ease"] = min(existing["ease"], card.factor / 1000.0 if card.factor else 2.5)
+
+    # ── 3. Fetch notes and extract words ────────────────────────────────
+    known_words = []
+    seen_words: set[str] = set()
+
+    for nid in known_note_ids:
+        note = col.get_note(nid)
+        if note.fields and note.fields[0]:
+            word = _strip_html(note.fields[0])
+            if word and word not in seen_words:
+                known_words.append({
+                    "word": word,
+                    "tags": list(note.tags),
+                })
+                seen_words.add(word)
+
+    new_words = []
+    for nid, card_data in weak_note_data.items():
+        note = col.get_note(nid)
+        if note.fields and note.fields[0]:
+            word = _strip_html(note.fields[0])
+            if word and word not in seen_words:
+                # Priority score: higher = needs more reinforcement
+                # Factors: more lapses → higher, lower ease → higher,
+                #          new cards (queue=0) → high priority
+                priority = (
+                    card_data["lapses"] * 2.0
+                    + (3.0 - card_data["ease"])
+                    + (3.0 if card_data["queue"] == 0 else 0.0)
+                )
+                new_words.append({
+                    "word": word,
+                    "tags": list(note.tags),
+                    "priority": priority,
+                })
+                seen_words.add(word)
+
+    return {
+        "known_words": known_words,
+        "new_words": new_words,
+        "timestamp": time.time(),
+    }
+
+
 def get_known_words(deck_name: str, min_interval: int) -> list[str]:
     """
-    Get words from the source deck that the user 'knows'
-    (cards with interval >= min_interval days).
-
-    Returns a list of the front field text for each qualifying card.
+    Get words the user knows (interval >= threshold).
+    Uses cache if available.
     """
-    col = mw.col
-    if col is None:
-        return []
-
-    # Search for cards in the deck with interval >= threshold
-    query = f'"deck:{deck_name}" prop:ivl>={min_interval}'
-    card_ids = col.find_cards(query)
-
-    words = []
-    seen = set()
-    for card_id in card_ids:
-        card = col.get_card(card_id)
-        note = card.note()
-        # Use the first field as the "word"
-        if note.fields and note.fields[0]:
-            word = note.fields[0].strip()
-            # Strip any HTML tags
-            word = col.media.strip(word) if hasattr(col.media, 'strip') else word
-            if word and word not in seen:
-                words.append(word)
-                seen.add(word)
-
-    return words
+    key = _cache_key(deck_name, min_interval)
+    cached = _get_cached(key)
+    if not cached:
+        cached = _fetch_word_data(deck_name, min_interval)
+        _word_cache[key] = cached
+    return [w["word"] for w in cached["known_words"]]
 
 
-def get_new_words(deck_name: str, max_interval: int) -> list[str]:
+def get_new_words(deck_name: str, min_interval: int) -> list[str]:
     """
-    Get words from the source deck that are new or weak
-    (cards with interval < max_interval days, including new cards).
-
-    Returns a list of the front field text for each qualifying card.
+    Get new/weak words (interval < threshold or unseen).
+    Uses cache if available.
     """
-    col = mw.col
-    if col is None:
-        return []
+    key = _cache_key(deck_name, min_interval)
+    cached = _get_cached(key)
+    if not cached:
+        cached = _fetch_word_data(deck_name, min_interval)
+        _word_cache[key] = cached
+    return [w["word"] for w in cached["new_words"]]
 
-    # Get new cards (never reviewed) and cards with low interval
-    query_new = f'"deck:{deck_name}" is:new'
-    query_young = f'"deck:{deck_name}" prop:ivl<{max_interval} -is:new'
 
-    card_ids = list(col.find_cards(query_new)) + list(col.find_cards(query_young))
+# ═══════════════════════════════════════════════════════════════════════════
+# Smart Word Sampling
+# ═══════════════════════════════════════════════════════════════════════════
 
-    words = []
-    seen = set()
-    for card_id in card_ids:
-        card = col.get_card(card_id)
-        note = card.note()
-        if note.fields and note.fields[0]:
-            word = note.fields[0].strip()
-            word = col.media.strip(word) if hasattr(col.media, 'strip') else word
-            if word and word not in seen:
-                words.append(word)
-                seen.add(word)
+def _group_by_tags(word_entries: list[dict]) -> dict[str, list[dict]]:
+    """
+    Group word entries by their tags.
+    Words with no tags go into a "_untagged" group.
+    """
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for entry in word_entries:
+        if entry["tags"]:
+            for tag in entry["tags"]:
+                groups[tag].append(entry)
+        else:
+            groups["_untagged"].append(entry)
+    return dict(groups)
 
-    return words
 
+def _sample_known_smart(
+    deck_name: str,
+    min_interval: int,
+    count: int = 50,
+) -> list[str]:
+    """
+    Smart sampling of known words. Tries to pick thematically related
+    words when tags are available, falling back to random sampling.
+
+    Strategy:
+    1. Group words by tags
+    2. Pick 1-2 dominant tag groups
+    3. Fill from those groups first, then pad with random others
+    """
+    key = _cache_key(deck_name, min_interval)
+    cached = _get_cached(key)
+    if not cached:
+        cached = _fetch_word_data(deck_name, min_interval)
+        _word_cache[key] = cached
+
+    known_entries = cached["known_words"]
+    if len(known_entries) <= count:
+        return [w["word"] for w in known_entries]
+
+    groups = _group_by_tags(known_entries)
+
+    # If no meaningful tags, fall back to random
+    meaningful_groups = {k: v for k, v in groups.items() if k != "_untagged"}
+    if not meaningful_groups:
+        sampled = random.sample(known_entries, count)
+        return [w["word"] for w in sampled]
+
+    # Pick 1-2 tag groups with the most words
+    sorted_groups = sorted(meaningful_groups.items(), key=lambda x: -len(x[1]))
+    num_focus_groups = min(2, len(sorted_groups))
+    focus_groups = sorted_groups[:num_focus_groups]
+
+    # Take ~70% from focus groups, ~30% from everything else
+    focus_count = int(count * 0.7)
+    other_count = count - focus_count
+
+    # Collect focus words (deduplicated)
+    focus_words: list[dict] = []
+    focus_seen: set[str] = set()
+    for _, entries in focus_groups:
+        for entry in entries:
+            if entry["word"] not in focus_seen:
+                focus_words.append(entry)
+                focus_seen.add(entry["word"])
+
+    sampled_focus = random.sample(focus_words, min(len(focus_words), focus_count))
+
+    # Collect "other" words not in focus
+    other_words = [e for e in known_entries if e["word"] not in focus_seen]
+    sampled_other = random.sample(other_words, min(len(other_words), other_count))
+
+    result = sampled_focus + sampled_other
+    return [w["word"] for w in result]
+
+
+def _sample_new_prioritized(
+    deck_name: str,
+    min_interval: int,
+    count: int = 20,
+) -> list[dict]:
+    """
+    Priority-weighted sampling of new words.
+    Words with more lapses, lower ease, or that are brand new
+    get picked first  — they need the most reinforcement.
+
+    Returns list of {"word", "tags", "priority"} dicts.
+    """
+    key = _cache_key(deck_name, min_interval)
+    cached = _get_cached(key)
+    if not cached:
+        cached = _fetch_word_data(deck_name, min_interval)
+        _word_cache[key] = cached
+
+    new_entries = cached["new_words"]
+    if len(new_entries) <= count:
+        return new_entries
+
+    # Sort by priority descending, then take top N with some randomness
+    # Add slight jitter so it's not always the exact same top words
+    for entry in new_entries:
+        entry["_sort_key"] = entry["priority"] + random.uniform(0, 1.0)
+
+    sorted_entries = sorted(new_entries, key=lambda x: -x["_sort_key"])
+
+    # Take the top ~150%, then randomly sample from that pool
+    # This keeps high-priority words likely while adding variety
+    pool_size = min(len(sorted_entries), count * 2)
+    pool = sorted_entries[:pool_size]
+    sampled = random.sample(pool, min(len(pool), count))
+
+    # Clean up temp key
+    for entry in new_entries:
+        entry.pop("_sort_key", None)
+
+    return sampled
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Prompt Building
+# ═══════════════════════════════════════════════════════════════════════════
 
 def build_prompt(
     known_words: list[str],
@@ -99,25 +343,27 @@ def build_prompt(
     known_pct: int,
     cloze_pct: int,
     count: int,
+    deck_name: str = "",
+    min_interval: int = 7,
 ) -> str:
     """
     Build the Gemini prompt requesting natural sentences.
 
-    Args:
-        known_words: Words the user knows well
-        new_words: Words to potentially introduce
-        target_language: Language being learned
-        native_language: User's native language for translations
-        known_pct: Percentage of words in each sentence that should be known
-        cloze_pct: Percentage of sentences that should be cloze type
-        count: Total number of sentences to generate
+    Uses smart sampling (tag-aware for known, priority-weighted for new)
+    instead of naive random sampling.
     """
     cloze_count = max(1, round(count * cloze_pct / 100))
     new_word_count = count - cloze_count
 
-    # Sample words to keep the prompt manageable
-    sampled_known = random.sample(known_words, min(len(known_words), 50))
-    sampled_new = random.sample(new_words, min(len(new_words), 20)) if new_words else []
+    # Smart sampling
+    if deck_name:
+        sampled_known = _sample_known_smart(deck_name, min_interval, count=50)
+        sampled_new_entries = _sample_new_prioritized(deck_name, min_interval, count=20)
+        sampled_new = [e["word"] for e in sampled_new_entries]
+    else:
+        # Fallback: plain random sampling from pre-fetched lists
+        sampled_known = random.sample(known_words, min(len(known_words), 50))
+        sampled_new = random.sample(new_words, min(len(new_words), 20)) if new_words else []
 
     prompt = f"""You are a {target_language} language tutor creating practice sentences for a student.
 
@@ -166,6 +412,10 @@ Return ONLY the JSON array, no other text."""
 
     return prompt
 
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Gemini API Call
+# ═══════════════════════════════════════════════════════════════════════════
 
 def generate_sentences(
     api_key: str,

@@ -445,7 +445,7 @@ class GeneratorDialog(QDialog):
         # Save settings
         self._save_config()
 
-        # Build prompt
+        # Build prompt (uses smart sampling with tags + priority weighting)
         prompt = sentence_generator.build_prompt(
             known_words=known_words,
             new_words=new_words,
@@ -454,6 +454,8 @@ class GeneratorDialog(QDialog):
             known_pct=self.known_pct_slider.value(),
             cloze_pct=self.cloze_pct_slider.value(),
             count=self.count_spin.value(),
+            deck_name=deck_name,
+            min_interval=min_interval,
         )
 
         # Start generation in background
