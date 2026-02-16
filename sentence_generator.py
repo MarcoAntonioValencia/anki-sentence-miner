@@ -373,38 +373,44 @@ The student KNOWS these {target_language} words well:
 The student is LEARNING (or doesn't yet know) these {target_language} words:
 {json.dumps(sampled_new, ensure_ascii=False)}
 
+IMPORTANT INSTRUCTION ON GRAMMAR:
+The provided words are lemmas (dictionary forms). You MUST conjugate or inflect them as necessary to fit the grammar of the sentence (e.g. change tense, pluralize, adjust for gender/case).
+- Do NOT force the word to appear exactly as listed if it would be grammatically incorrect or awkward.
+- If a word is a verb, use the appropriate tense/conjugation for the context.
+- If a word is a noun/adjective, allow for pluralization or case changes.
+
 Generate exactly {count} sentences in {target_language}. Each sentence must:
 - Sound completely natural — something a native {target_language} speaker would actually say in daily conversation
 - NOT be awkward, unnatural, or a forced combination of random words
 - Be appropriate in difficulty for a language learner
 
 SENTENCE TYPES:
-1. CLOZE sentences ({cloze_count} sentences): Use ONLY known words. These sentences test recall of words the student already knows. Pick 1-2 known words per sentence that should be hidden (the student will guess them from context). Mark these words with double brackets like [[word]].
+1. CLOZE sentences ({cloze_count} sentences): Use ONLY known words. These sentences test recall of words the student already knows. Pick 1-2 known words per sentence that should be hidden (the student will guess them from context). Mark these words with double brackets like [[word]]. Note: the hidden word inside brackets should be the CONJUGATED form used in the sentence.
 
-2. NEW WORD sentences ({new_word_count} sentences): Introduce 1-2 new/learning words alongside known words. About {known_pct}% of content words should be from the known list. Bold the new words with **word**.
+2. NEW WORD sentences ({new_word_count} sentences): Introduce 1-2 new/learning words alongside known words. About {known_pct}% of content words should be from the known list. Bold the new words with **word** (bold the CONJUGATED form).
 
 Respond ONLY with a JSON array. Each element must have:
 - "sentence": the {target_language} sentence (with [[word]] for cloze or **word** for new)
 - "translation": natural {native_language} translation
 - "type": "cloze" or "new_word"
-- "hidden_words": (cloze only) array of objects with "word" and "reading" (pronunciation/transliteration if applicable, else empty string)
-- "new_words": (new_word only) array of objects with "word", "reading", and "meaning" ({native_language} definition)
+- "hidden_words": (cloze only) array of objects with "word" (the EXACT string inside brackets) and "reading" (pronunciation/transliteration of that form)
+- "new_words": (new_word only) array of objects with "word" (the LEMMA/dictionary form), "reading" (pronunciation of lemma), and "meaning" ({native_language} definition of lemma)
 
 Example response format:
 [
   {{
-    "sentence": "...",
+    "sentence": "I became [[interested]] in music.",
     "translation": "...",
     "type": "cloze",
-    "hidden_words": [{{"word": "...", "reading": "..."}}],
+    "hidden_words": [{{"word": "interested", "reading": "..."}}],
     "new_words": []
   }},
   {{
-    "sentence": "...",
+    "sentence": "She **bought** a new car.",
     "translation": "...",
     "type": "new_word",
     "hidden_words": [],
-    "new_words": [{{"word": "...", "reading": "...", "meaning": "..."}}]
+    "new_words": [{{"word": "buy", "reading": "...", "meaning": "to purchase"}}]
   }}
 ]
 
