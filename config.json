@@ -1,0 +1,12 @@
+{
+    "gemini_api_key": "",
+    "target_language": "",
+    "native_language": "",
+    "source_deck": "",
+    "sentence_deck": "AI Sentences",
+    "known_interval_days": 7,
+    "known_word_percentage": 70,
+    "cloze_percentage": 70,
+    "sentences_per_batch": 5,
+    "gemini_model": "gemini-2.5-flash"
+}
