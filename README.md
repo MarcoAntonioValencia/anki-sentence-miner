@@ -172,7 +172,7 @@ You can edit the config via **Tools → Add-ons → Sentence Miner → Config**,
     "known_word_percentage": 70,
     "cloze_percentage": 70,
     "sentences_per_batch": 5,
-    "gemini_model": "gemini-2.5-flash"
+    "gemini_model": "gemini-flash-latest"
 }
 ```
 

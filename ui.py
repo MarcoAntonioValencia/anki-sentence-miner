@@ -291,6 +291,13 @@ class GeneratorDialog(QDialog):
         self.count_spin.setValue(5)
         form.addRow("Sentences to Generate:", self.count_spin)
 
+        # Reading display mode
+        self.reading_mode_combo = QComboBox()
+        self.reading_mode_combo.addItem("Show as Hint (parentheses/cloze)", "hint")
+        self.reading_mode_combo.addItem("Show with Definition/Notes", "definition")
+        self.reading_mode_combo.addItem("Don't Show", "none")
+        form.addRow("Reading Display:", self.reading_mode_combo)
+
         # Sentence deck name
         self.sentence_deck_input = QLineEdit("AI Sentences")
         form.addRow("Sentence Deck:", self.sentence_deck_input)
@@ -381,6 +388,11 @@ class GeneratorDialog(QDialog):
         if config.get("sentences_per_batch"):
             self.count_spin.setValue(config["sentences_per_batch"])
 
+        if config.get("reading_mode"):
+            idx = self.reading_mode_combo.findData(config["reading_mode"])
+            if idx >= 0:
+                self.reading_mode_combo.setCurrentIndex(idx)
+
         if config.get("sentence_deck"):
             self.sentence_deck_input.setText(config["sentence_deck"])
 
@@ -394,6 +406,7 @@ class GeneratorDialog(QDialog):
         config["known_word_percentage"] = self.known_pct_slider.value()
         config["cloze_percentage"] = self.cloze_pct_slider.value()
         config["sentences_per_batch"] = self.count_spin.value()
+        config["reading_mode"] = self.reading_mode_combo.currentData()
         config["sentence_deck"] = self.sentence_deck_input.text()
         mw.addonManager.writeConfig(ADDON_PACKAGE, config)
 
@@ -465,7 +478,7 @@ class GeneratorDialog(QDialog):
         self.results_table.hide()
         self.add_btn.hide()
 
-        model_name = config.get("gemini_model", "gemini-3-flash-preview")
+        model_name = config.get("gemini_model", "gemini-flash-latest")
         self.worker = GeneratorThread(api_key, model_name, prompt)
         self.worker.finished.connect(self._on_generation_complete)
         self.worker.error.connect(self._on_generation_error)
@@ -481,8 +494,32 @@ class GeneratorDialog(QDialog):
             showWarning("No sentences were generated. Please try again.")
             return
 
-        self.generated_sentences = sentences
-        self._populate_results(sentences)
+        # Deduplicate
+        output_deck = self.sentence_deck_input.text().strip()
+        existing_sentences = note_manager.get_existing_sentences(output_deck)
+        
+        unique_sentences = []
+        duplicates_count = 0
+        
+        for s in sentences:
+            normalized = note_manager.normalize_sentence(s.get("sentence", ""))
+            if normalized and normalized not in existing_sentences:
+                unique_sentences.append(s)
+            else:
+                duplicates_count += 1
+        
+        if duplicates_count > 0:
+            showWarning(
+                f"Filtered out {duplicates_count} duplicate sentence(s) "
+                "that already exist in your deck."
+            )
+            
+        if not unique_sentences:
+            showWarning("All generated sentences were duplicates. Try again!")
+            return
+
+        self.generated_sentences = unique_sentences
+        self._populate_results(unique_sentences)
 
     def _on_generation_error(self, error_msg):
         """Handle generation error."""
@@ -544,11 +581,12 @@ class GeneratorDialog(QDialog):
 
             s = self.generated_sentences[row]
             card_type = s.get("type", "new_word")
+            reading_mode = self.reading_mode_combo.currentData()
 
             if card_type == "cloze":
-                note_id = note_manager.add_cloze_note(deck_name, s)
+                note_id = note_manager.add_cloze_note(deck_name, s, reading_mode)
             else:
-                note_id = note_manager.add_basic_note(deck_name, s)
+                note_id = note_manager.add_basic_note(deck_name, s, reading_mode)
 
             if note_id:
                 added_count += 1

@@ -24,4 +24,4 @@
 | `known_word_percentage` | `70` | Target % of known words in each generated sentence |
 | `cloze_percentage` | `70` | % of generated cards that are Cloze (recall) type vs new-word introduction |
 | `sentences_per_batch` | `5` | How many sentences to generate per run |
-| `gemini_model` | `"gemini-2.5-flash"` | Gemini model to use (free tier models: gemini-2.5-flash, gemini-2.5-flash-lite) |
+| `gemini_model` | `"gemini-flash-latest"` | Gemini model to use (free tier models: gemini-2.5-flash, gemini-2.5-flash-lite) |

@@ -194,17 +194,80 @@ def _convert_cloze_markers(sentence: str) -> str:
     return re.sub(r"\[\[(.+?)\]\]", replace_match, sentence)
 
 
+# ── Sentence Deduplication Helpers ──────────────────────────────────────────
+
+_HTML_STRIP_RE = re.compile(r"<[^>]+>")
+_CLOZE_STRIP_RE = re.compile(r"\{\{c\d+::(.*?)(::.*?)?\}\}")
+
+def normalize_sentence(text: str) -> str:
+    """
+    Normalize sentence for comparison:
+    1. Strip HTML tags
+    2. Strip cloze syntax {{c1::word::hint}} -> word
+    3. Lowercase and strip whitespace
+    """
+    # Strip HTML
+    text = _HTML_STRIP_RE.sub("", text)
+    # Strip cloze markers, keeping the content
+    text = _CLOZE_STRIP_RE.sub(r"\1", text)
+    # Strip double brackets [[word]] -> word (from Gemini output)
+    text = text.replace("[[", "").replace("]]", "")
+    # Strip bold markers **word** -> word
+    text = text.replace("**", "")
+
+    return text.strip().lower()
+
+
+def get_existing_sentences(deck_name: str) -> set[str]:
+    """
+    Get a set of all normalized sentences currently in the output deck.
+    Used for deduplication.
+    """
+    col = mw.col
+    if col is None:
+        return set()
+
+    # Find all notes in the deck
+    # We look for notes that have the fields we use
+    query = f'"deck:{deck_name}"'
+    card_ids = col.find_cards(query)
+
+    seen_sentences = set()
+    seen_nids = set()
+
+    for cid in card_ids:
+        card = col.get_card(cid)
+        if card.nid in seen_nids:
+            continue
+        seen_nids.add(card.nid)
+
+        note = card.note()
+        if not note.fields:
+            continue
+
+        # Check for field 0 (Sentence/Text)
+        if len(note.fields) > 0 and note.fields[0]:
+            normalized = normalize_sentence(note.fields[0])
+            if normalized:
+                seen_sentences.add(normalized)
+
+    return seen_sentences
+
+
+# ── Note Addition ───────────────────────────────────────────────────────────
+
 def add_basic_note(
     deck_name: str,
     sentence_data: dict,
+    reading_mode: str = "hint",
 ) -> Optional[int]:
     """
     Add a new-word introduction note (Basic type).
 
-    sentence_data should have keys:
-        - sentence: str (with **new_word** markup)
-        - translation: str
-        - new_words: list of {word, reading, meaning}
+    reading_mode controls how pronunciation/readings are shown:
+        - "hint": reading shown in parentheses next to the word
+        - "definition": reading appended to the meaning line
+        - "none": readings are omitted
     """
     col = mw.col
     model = col.models.by_name(BASIC_NOTE_TYPE_NAME)
@@ -221,12 +284,30 @@ def add_basic_note(
     note.fields[0] = sentence_html  # Sentence
     note.fields[1] = sentence_data.get("translation", "")  # Translation
 
-    # Format new words
+    # Format new words based on reading_mode
     new_words_parts = []
     for w in sentence_data.get("new_words", []):
-        reading = f" ({w['reading']})" if w.get("reading") else ""
-        meaning = f" — {w['meaning']}" if w.get("meaning") else ""
-        new_words_parts.append(f"<b>{w['word']}</b>{reading}{meaning}")
+        reading = w.get("reading", "")
+        meaning = w.get("meaning", "")
+
+        if reading_mode == "hint" and reading:
+            # Reading in parentheses, meaning after dash
+            entry = f"<b>{w['word']}</b> ({reading})"
+            if meaning:
+                entry += f" — {meaning}"
+        elif reading_mode == "definition" and reading:
+            # Reading combined with meaning
+            if meaning:
+                entry = f"<b>{w['word']}</b> — {meaning} [{reading}]"
+            else:
+                entry = f"<b>{w['word']}</b> [{reading}]"
+        else:
+            # No reading shown
+            entry = f"<b>{w['word']}</b>"
+            if meaning:
+                entry += f" — {meaning}"
+
+        new_words_parts.append(entry)
     note.fields[2] = "<br>".join(new_words_parts)  # NewWords
 
     note.fields[3] = sentence_data.get("notes", "")  # Notes
@@ -240,14 +321,15 @@ def add_basic_note(
 def add_cloze_note(
     deck_name: str,
     sentence_data: dict,
+    reading_mode: str = "hint",
 ) -> Optional[int]:
     """
     Add a cloze recall note.
 
-    sentence_data should have keys:
-        - sentence: str (with [[hidden_word]] markup)
-        - translation: str
-        - hidden_words: list of {word, reading}
+    reading_mode controls how pronunciation/readings are shown:
+        - "hint": reading shown as cloze hint {{c1::word::reading}}
+        - "definition": reading added to the Notes field
+        - "none": readings are omitted
     """
     col = mw.col
     model = col.models.by_name(CLOZE_NOTE_TYPE_NAME)
@@ -262,20 +344,39 @@ def add_cloze_note(
     # Convert [[word]] to {{c1::word}} syntax
     cloze_text = _convert_cloze_markers(sentence_data["sentence"])
 
-    # Add reading hints to cloze if available
+    # Handle reading based on mode
+    reading_notes = []
     for hw in sentence_data.get("hidden_words", []):
-        if hw.get("reading"):
-            # Add hint: {{c1::word::reading}}
-            word = hw["word"]
-            reading = hw["reading"]
+        reading = hw.get("reading", "")
+        if not reading:
+            continue
+
+        word = hw["word"]
+
+        if reading_mode == "hint":
+            # Reading as cloze hint: {{c1::word::reading}}
             cloze_text = cloze_text.replace(
                 f"::{word}" + "}}",
                 f"::{word}::{reading}" + "}}",
             )
+        elif reading_mode == "definition":
+            # Collect readings to add to the Notes field
+            reading_notes.append(f"{word} [{reading}]")
+        # "none" → do nothing
 
     note.fields[0] = cloze_text  # Text
     note.fields[1] = sentence_data.get("translation", "")  # Translation
-    note.fields[2] = sentence_data.get("notes", "")  # Notes
+
+    # Build Notes field
+    existing_notes = sentence_data.get("notes", "")
+    if reading_notes:
+        readings_str = "Readings: " + ", ".join(reading_notes)
+        if existing_notes:
+            note.fields[2] = f"{existing_notes}<br>{readings_str}"
+        else:
+            note.fields[2] = readings_str
+    else:
+        note.fields[2] = existing_notes
 
     note.model()["did"] = deck_id
     col.add_note(note, deck_id)
