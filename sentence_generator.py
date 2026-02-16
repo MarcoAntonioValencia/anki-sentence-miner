@@ -60,8 +60,26 @@ def _ensure_google_genai():
     try:
         import google.generativeai  # noqa: F401
     except ImportError:
+        # Detect critical Anki dependency versions to prevent downgrades
+        import importlib.metadata
+        try:
+            pb_ver = importlib.metadata.version("protobuf")
+        except importlib.metadata.PackageNotFoundError:
+            pb_ver = "6.31.1"  # Fallback to known safe version for this Anki build
+        
+        try:
+            te_ver = importlib.metadata.version("typing-extensions")
+        except importlib.metadata.PackageNotFoundError:
+            te_ver = "4.14.0"
+
+        # Force pip to respect Anki's versions during installation
         subprocess.check_call(
-            [sys.executable, "-m", "pip", "install", "google-generativeai"],
+            [
+                sys.executable, "-m", "pip", "install", 
+                "google-generativeai",
+                f"protobuf=={pb_ver}",
+                f"typing-extensions=={te_ver}"
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

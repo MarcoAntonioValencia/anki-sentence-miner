@@ -31,11 +31,15 @@ def _open_api_key_setup():
 
 def _check_first_run():
     """Show API key wizard on first run if no key is configured."""
-    config = mw.addonManager.getConfig(__name__)
-    if config and not config.get("gemini_api_key"):
-        from .ui import ApiKeyDialog
-        dlg = ApiKeyDialog(mw)
-        dlg.exec()
+    try:
+        config = mw.addonManager.getConfig(__name__)
+        if config and not config.get("gemini_api_key"):
+            from .ui import ApiKeyDialog
+            from aqt import mw
+            dlg = ApiKeyDialog(mw)
+            dlg.exec()
+    except Exception as e:
+        print(f"Sentence Miner startup check failed: {e}")
 
 
 def _setup_menu():

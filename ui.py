@@ -480,12 +480,14 @@ class GeneratorDialog(QDialog):
 
         model_name = config.get("gemini_model", "gemini-flash-latest")
         self.worker = GeneratorThread(api_key, model_name, prompt)
+        self.worker.finished.connect(self.worker.deleteLater)
         self.worker.finished.connect(self._on_generation_complete)
         self.worker.error.connect(self._on_generation_error)
         self.worker.start()
 
     def _on_generation_complete(self, sentences):
         """Handle completed generation."""
+        self.worker = None
         self.generate_btn.setEnabled(True)
         self.generate_btn.setText("⚡ Generate Sentences")
         self.progress.hide()
@@ -523,6 +525,7 @@ class GeneratorDialog(QDialog):
 
     def _on_generation_error(self, error_msg):
         """Handle generation error."""
+        self.worker = None
         self.generate_btn.setEnabled(True)
         self.generate_btn.setText("⚡ Generate Sentences")
         self.progress.hide()
@@ -562,6 +565,18 @@ class GeneratorDialog(QDialog):
         self.results_table.resizeRowsToContents()
         self.results_table.show()
         self.add_btn.show()
+
+    def reject(self):
+        """Cleanup on dialog close."""
+        if self.worker:
+            try:
+                if self.worker.isRunning():
+                    self.worker.terminate()
+                    self.worker.wait()
+            except:
+                pass
+            self.worker = None
+        super().reject()
 
     def _on_add_selected(self):
         """Add selected sentences to the Anki deck."""
