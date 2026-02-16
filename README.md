@@ -39,6 +39,11 @@ The Gemini prompt is carefully crafted to produce sentences that:
 - Match the learner's current level
 - Are NOT awkward combinations of random vocabulary
 
+### Natural Grammar & Conjugation
+
+- **Context-Aware Conjugation** — The AI understands that words in your deck are dictionary forms (lemmas). It automatically conjugates verbs and adjusts nouns/adjectives to fit the sentence context naturally (e.g., changing "go" to "went").
+- **Smart Cloze Matching** — Even when a word is conjugated, the cloze deletion handles it correctly, hiding the actual used form while preserving the underlying concept.
+
 ---
 
 ## 📦 Installation
