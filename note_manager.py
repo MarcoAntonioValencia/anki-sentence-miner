@@ -310,7 +310,17 @@ def add_basic_note(
         new_words_parts.append(entry)
     note.fields[2] = "<br>".join(new_words_parts)  # NewWords
 
-    note.fields[3] = sentence_data.get("notes", "")  # Notes
+    # Build Notes field
+    existing_notes = sentence_data.get("notes", "")
+    breakdown = sentence_data.get("breakdown", "")
+    
+    if breakdown:
+        if existing_notes:
+            note.fields[3] = f"{existing_notes}<br><br><b>Grammar Breakdown:</b><br>{breakdown}"
+        else:
+            note.fields[3] = f"<b>Grammar Breakdown:</b><br>{breakdown}"
+    else:
+        note.fields[3] = existing_notes  # Notes
 
     note.model()["did"] = deck_id
     col.add_note(note, deck_id)
@@ -369,14 +379,17 @@ def add_cloze_note(
 
     # Build Notes field
     existing_notes = sentence_data.get("notes", "")
+    breakdown = sentence_data.get("breakdown", "")
+    
+    final_notes_parts = []
+    if existing_notes:
+        final_notes_parts.append(existing_notes)
     if reading_notes:
-        readings_str = "Readings: " + ", ".join(reading_notes)
-        if existing_notes:
-            note.fields[2] = f"{existing_notes}<br>{readings_str}"
-        else:
-            note.fields[2] = readings_str
-    else:
-        note.fields[2] = existing_notes
+        final_notes_parts.append("Readings: " + ", ".join(reading_notes))
+    if breakdown:
+        final_notes_parts.append(f"<b>Grammar Breakdown:</b><br>{breakdown}")
+        
+    note.fields[2] = "<br><br>".join(final_notes_parts)
 
     note.model()["did"] = deck_id
     col.add_note(note, deck_id)

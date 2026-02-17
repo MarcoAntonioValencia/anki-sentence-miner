@@ -302,6 +302,13 @@ class GeneratorDialog(QDialog):
         self.sentence_deck_input = QLineEdit("AI Sentences")
         form.addRow("Sentence Deck:", self.sentence_deck_input)
 
+        # Grammar breakdown
+        self.breakdown_cb = QCheckBox("Include Grammar Breakdown")
+        self.breakdown_cb.setToolTip(
+            "Add a word-by-word analysis and grammatical explanation to the notes."
+        )
+        form.addRow("", self.breakdown_cb)
+
         settings_group.setLayout(form)
         layout.addWidget(settings_group)
 
@@ -396,6 +403,8 @@ class GeneratorDialog(QDialog):
         if config.get("sentence_deck"):
             self.sentence_deck_input.setText(config["sentence_deck"])
 
+        self.breakdown_cb.setChecked(config.get("include_breakdown", True))
+
     def _save_config(self):
         """Save current settings to config."""
         config = mw.addonManager.getConfig(ADDON_PACKAGE) or {}
@@ -408,6 +417,7 @@ class GeneratorDialog(QDialog):
         config["sentences_per_batch"] = self.count_spin.value()
         config["reading_mode"] = self.reading_mode_combo.currentData()
         config["sentence_deck"] = self.sentence_deck_input.text()
+        config["include_breakdown"] = self.breakdown_cb.isChecked()
         mw.addonManager.writeConfig(ADDON_PACKAGE, config)
 
     def _on_generate(self):
@@ -469,6 +479,7 @@ class GeneratorDialog(QDialog):
             count=self.count_spin.value(),
             deck_name=deck_name,
             min_interval=min_interval,
+            include_breakdown=self.breakdown_cb.isChecked(),
         )
 
         # Start generation in background

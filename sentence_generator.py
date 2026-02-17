@@ -363,6 +363,7 @@ def build_prompt(
     count: int,
     deck_name: str = "",
     min_interval: int = 7,
+    include_breakdown: bool = True,
 ) -> str:
     """
     Build the Gemini prompt requesting natural sentences.
@@ -413,6 +414,8 @@ Respond ONLY with a JSON array. Each element must have:
 - "type": "cloze" or "new_word"
 - "hidden_words": (cloze only) array of objects with "word" (the EXACT string inside brackets) and "reading" (pronunciation/transliteration of that form)
 - "new_words": (new_word only) array of objects with "word" (the LEMMA/dictionary form), "reading" (pronunciation of lemma), and "meaning" ({native_language} definition of lemma)
+- "breakdown": (optional) If requested, a detailed string providing a word-by-word analysis of grammar, particles, and composition (similar to: "word (pronunciation): Meaning [Grammar note]"). Use Markdown for formatting.
+
 
 Example response format:
 [
@@ -433,6 +436,21 @@ Example response format:
 ]
 
 Return ONLY the JSON array, no other text."""
+
+    if include_breakdown:
+        breakdown_instruction = f"""
+        ADDITIONAL INSTRUCTION:
+        Include a "breakdown" field for EVERY sentence. 
+        The breakdown should be a clear, word-by-word analysis of the {target_language} sentence, explaining each component, any particles (like subject/object markers), and how the grammar works. 
+        Format it like this:
+        word (reading): meaning (brief grammar note)
+        
+        Example for 어제 집에서 라면을 먹었어요:
+        어제 (eo-je): Yesterday (Time word)
+        집에서 (jib-e-seo): At home (집 = home + 에서 = location particle)
+        ... etc.
+        """
+        prompt = prompt.replace("Respond ONLY with a JSON array.", breakdown_instruction + "\nRespond ONLY with a JSON array.")
 
     return prompt
 
