@@ -25,3 +25,4 @@
 | `cloze_percentage` | `70` | % of generated cards that are Cloze (recall) type vs new-word introduction |
 | `sentences_per_batch` | `5` | How many sentences to generate per run |
 | `gemini_model` | `"gemini-flash-latest"` | Gemini model to use (free tier models: gemini-2.5-flash, gemini-2.5-flash-lite) |
+| `include_breakdown` | `true` | Whether to include a word-by-word grammar breakdown in notes |

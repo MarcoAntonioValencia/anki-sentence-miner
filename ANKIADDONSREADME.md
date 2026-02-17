@@ -41,6 +41,7 @@ The Gemini prompt is carefully crafted to produce sentences that:
 
 - **Context-Aware Conjugation** — The AI understands that words in your deck are dictionary forms (lemmas). It automatically conjugates verbs and adjusts nouns/adjectives to fit the sentence context naturally (e.g., changing "go" to "went").
 - **Smart Cloze Matching** — Even when a word is conjugated, the cloze deletion handles it correctly, hiding the actual used form while preserving the underlying concept.
+- **Optional Grammar Breakdown** — Get a word-by-word analysis of grammar, particles, and composition added to your card notes.
 
 ---
 
@@ -90,6 +91,7 @@ This is more than enough — generating 5 sentences uses 1 request.
 - **Card Type Mix**: Ratio of Cloze cards vs New Word cards
 - **Sentences to Generate**: How many sentences per batch (1–20)
 - **Sentence Deck**: Name of the deck where generated cards will go
+- **Include Grammar Breakdown**: (Checkbox) Add word-by-word analysis to notes
 
 3. Click **⚡ Generate Sentences**
 4. Review the generated sentences in the preview table

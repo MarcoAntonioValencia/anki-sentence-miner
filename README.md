@@ -43,6 +43,7 @@ The Gemini prompt is carefully crafted to produce sentences that:
 
 - **Context-Aware Conjugation** — The AI understands that words in your deck are dictionary forms (lemmas). It automatically conjugates verbs and adjusts nouns/adjectives to fit the sentence context naturally (e.g., changing "go" to "went").
 - **Smart Cloze Matching** — Even when a word is conjugated, the cloze deletion handles it correctly, hiding the actual used form while preserving the underlying concept.
+- **Optional Grammar Breakdown** — Can't figure out why a word changed its ending? Enable "Grammar Breakdown" to get a word-by-word analysis of particles, tense, and sentence structure added to your card notes.
 
 ---
 
