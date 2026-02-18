@@ -209,7 +209,7 @@ All New Words (e.g., 500)
 ## 🤝 Dependencies
 
 - **Anki 2.1.55+** (uses modern Qt6/PyQt6 APIs)
-- **google-generativeai** Python package (auto-installed on first run if missing)
+- **google-genai** Python package (auto-installed on first run if missing)
 - A free [Gemini API key](https://aistudio.google.com/apikey)
 
 ---

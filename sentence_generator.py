@@ -56,30 +56,12 @@ def _get_cached(key: str) -> Optional[dict]:
 # ═══════════════════════════════════════════════════════════════════════════
 
 def _ensure_google_genai():
-    """Install google-generativeai if not already available."""
+    """Install google-genai if not already available."""
     try:
-        import google.generativeai  # noqa: F401
+        from google import genai  # noqa: F401
     except ImportError:
-        # Detect critical Anki dependency versions to prevent downgrades
-        import importlib.metadata
-        try:
-            pb_ver = importlib.metadata.version("protobuf")
-        except importlib.metadata.PackageNotFoundError:
-            pb_ver = "6.31.1"  # Fallback to known safe version for this Anki build
-        
-        try:
-            te_ver = importlib.metadata.version("typing-extensions")
-        except importlib.metadata.PackageNotFoundError:
-            te_ver = "4.14.0"
-
-        # Force pip to respect Anki's versions during installation
         subprocess.check_call(
-            [
-                sys.executable, "-m", "pip", "install", 
-                "google-generativeai",
-                f"protobuf=={pb_ver}",
-                f"typing-extensions=={te_ver}"
-            ],
+            [sys.executable, "-m", "pip", "install", "google-genai"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -472,14 +454,15 @@ def generate_sentences(
     _ensure_google_genai()
 
     try:
-        import google.generativeai as genai
+        from google import genai
+        from google.genai import types
 
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel(model_name)
+        client = genai.Client(api_key=api_key)
 
-        response = model.generate_content(
-            prompt,
-            generation_config=genai.types.GenerationConfig(
+        response = client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
                 temperature=0.9,
                 top_p=0.95,
                 response_mime_type="application/json",
@@ -504,8 +487,8 @@ def generate_sentences(
 
     except ImportError:
         showWarning(
-            "Could not install google-generativeai package.\n"
-            "Please install it manually: pip install google-generativeai"
+            "Could not install google-genai package.\n"
+            "Please install it manually: pip install google-genai"
         )
         return None
     except json.JSONDecodeError as e:
