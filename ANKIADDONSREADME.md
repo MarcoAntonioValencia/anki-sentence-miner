@@ -1,4 +1,4 @@
-# 🧠 Anki Sentence Miner
+# 🧠 Anki Language Sentence Mining
 
 **AI-powered sentence generation for Anki** — Turn your vocabulary cards into natural, contextual sentences using Google's Gemini AI.
 
